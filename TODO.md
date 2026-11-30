@@ -1,3 +1,3 @@
 # Open tasks
 
-- 2026-10-22, in work, Marc: every operator setting is an environment variable with a default (configuration at start, `NAMESERVER`, `HOSTMASTER`, `IPV6`); implemented, the test run is open
+- 2026-10-30, open, decision of Marc: `deploy.sh` tags and deploys with `kubectl` outside the npm scripts and the pipeline; keep or remove

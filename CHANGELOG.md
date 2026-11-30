@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-11-30 **1.0.3**
+    - `BIND_ADDRESS` limits the DNS port that the compose file of this repository and the examples of the README publish to one address of the host, `127.0.0.1` for the local machine alone; without it the port stays on every address, IPv4 and IPv6, as before
+    - The architecture of the image is described in `ARCHITECTURE.md`, with diagrams of its context, its building blocks and its publication
+
 - 2026-10-22 **1.0.2**
     - The published image is configured without a build of your own: every variable of the build is also read from the environment when the container starts. A variable given there replaces the value of the build, every other value stays as the build set it, and without any variable the server runs on the configuration of the build or of a mounted `/etc/bind`, as before
     - `NAMESERVER` names the name server of every zone and `HOSTMASTER` the responsible mailbox of the `SOA` record; without them the domain stays its own name server and the mailbox stays `root.<domain>`

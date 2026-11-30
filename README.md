@@ -21,6 +21,8 @@ The serial number of the zones is the moment their configuration is written: the
 
 DNS service runs on port 9953, over UDP and over TCP. The unprivileged port lets the container run beside a `named` of the host; TCP is what a client falls back to when an answer does not fit into one datagram, and it is the transport of a zone transfer.
 
+The compose file of this repository and the examples below publish the port on every address of the host, IPv4 and IPv6, as long as `BIND_ADDRESS` is unset or empty. `BIND_ADDRESS` limits it to one address of the host: `127.0.0.1` answers the local machine alone, an IPv6 address stands in brackets, such as `[::1]`. `0.0.0.0` publishes on every IPv4 address and on no IPv6 address.
+
 ### Variables
 
 - `TTL`: time to live in seconds or as a bind time such as `1h30m` (default "3600")
@@ -77,7 +79,7 @@ docker build --rm --force-rm \
 Then run your image (I use port `9953` instead of `53` because I have another `named` running on my system):
 
 ```sh
-docker run -it --rm --name bind -p 9953:9953/udp my-bind
+docker run -it --rm --name bind -p "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}9953:9953/udp" my-bind
 ```
 
 And test it using `dig` or `nslookup`, e.g.:
@@ -172,7 +174,7 @@ services:
           domain6.com=123.45.67.89
     image: mwaeckerlin/bind
     ports:
-      - 9953:9953/udp
+      - "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}9953:9953/udp"
 ```
 
 #### Example at Run Time
@@ -180,11 +182,7 @@ services:
 The published image is configured without a build of your own, with the same variables in the environment:
 
 ```sh
-docker run -d --name bind -p 9953:9953/udp -p 9953:9953/tcp \
-    -e DEFAULT_IP='12.34.56.78' \
-    -e DEFAULT_SUBDOMAINS='www mail' \
-    -e DEFAULT_DOMAINS='domain1.com domain2.com domain3.com domain4.com' \
-    mwaeckerlin/bind
+docker run -d --name bind -p "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}9953:9953/udp" -p "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}9953:9953/tcp" -e DEFAULT_IP='12.34.56.78' -e DEFAULT_SUBDOMAINS='www mail' -e DEFAULT_DOMAINS='domain1.com domain2.com domain3.com domain4.com' mwaeckerlin/bind
 ```
 
 The same in `docker-compose.yaml`:
@@ -201,8 +199,8 @@ services:
         domain5.com=;www mail=A:123.45.67.89 test=A:123.45.67.89 lists=A:12.34.56.78;@\tIN\tTXT\t"v=spf1 a mx ip4:123.45.67.89 ~all";lists\tIN\tMX 10\tdomain5.com.
         domain6.com=123.45.67.89
     ports:
-      - 9953:9953/udp
-      - 9953:9953/tcp
+      - "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}9953:9953/udp"
+      - "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}9953:9953/tcp"
 ```
 
 The log of the container names every domain with its address, and the generated configuration lies in `/run/bind` of the container.
@@ -219,9 +217,10 @@ npm stop                 stop the container and remove it
 npm test                 run every test of this project
 ```
 
-`npm test` runs four groups, each also available on its own:
+`npm test` runs five groups, each also available on its own:
 
 - `npm run test:docs` — every feature carries a test and no test is skipped
+- `npm run test:compose` — every port published in `docker-compose.yaml` and in the examples of this README lies on every address of the host unless `BIND_ADDRESS` names one
 - `npm run test:image` — the delivered image is headless, unprivileged, carries no key and starts through the init
 - `npm run test:config` — the shipped configuration is production-safe, `domains.sh` and the build arguments are read, the variables of the environment reach the configuration written at start, a value that would break out of its line stops the container, an invalid domain name stops the build
 - `npm run test:e2e` — six servers are built and asked: the configuration of this repository, the defaults, every variable with a value of its own, a configuration mounted at run time, one that resolves foreign names under a rate limit, and one configured in the environment at start
@@ -234,6 +233,8 @@ npm run test:server -- ns1.example.com
 ```
 
 The tests read the configuration from `docker-compose.yaml`, so they always measure the configuration this repository describes and never a second copy of it.
+
+The building blocks, the runs and the deployment are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Security
 

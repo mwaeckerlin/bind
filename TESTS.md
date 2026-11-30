@@ -57,7 +57,8 @@ Reads the configuration out of the shipped image and builds the cases that must 
 - **F11** `tests/config-contract.sh` › address_from_domains_sh, mailserver_from_domains_sh, subdomains_from_domains_sh — the configuration is taken from `domains.sh` as well; the build arguments are what every service of the e2e stack is built with.
 - **F12** `tests/config-contract.sh` › service_port — the server listens on port 9953.
 - **F18** `tests/config-contract.sh` › domains_from_environment, environment_recursion_off — a container started with `DOMAINS` and `DEFAULT_IP` writes that zone, with the hardened options.
-- **F18** `tests/config-contract.sh` › refuses_at_start_ttl_with_a_directive, refuses_at_start_severity_unknown, refuses_at_start_recursion_with_brace, refuses_at_start_ipv6_with_a_line, refuses_at_start_hostmaster_with_space, refuses_at_start_nameserver_with_quote — a value that would add a directive or is no value of its variable stops the container with a message that names the variable.- **F19** `tests/config-contract.sh` › nameserver_default, nameserver_from_build_argument, environment_nameserver_default, nameserver_from_environment — `NS @` without the variable, the name with it, in the build and at start.
+- **F18** `tests/config-contract.sh` › refuses_at_start_ttl_with_a_directive, refuses_at_start_severity_unknown, refuses_at_start_recursion_with_brace, refuses_at_start_ipv6_with_a_line, refuses_at_start_hostmaster_with_space, refuses_at_start_nameserver_with_quote — a value that would add a directive or is no value of its variable stops the container with a message that names the variable.
+- **F19** `tests/config-contract.sh` › nameserver_default, nameserver_from_build_argument, environment_nameserver_default, nameserver_from_environment — `NS @` without the variable, the name with it, in the build and at start.
 - **F20** `tests/config-contract.sh` › hostmaster_default, hostmaster_from_build_argument, environment_hostmaster_default, hostmaster_from_environment — `root.<domain>` without the variable, the mailbox with it, in the build and at start.
 - **F21** `tests/config-contract.sh` › ipv6_default, ipv6_from_build_argument, environment_ipv6_default, ipv6_from_environment — `listen-on-v6 { none; }` without the variable, `listen-on-v6 port 9953 { any; }` with `IPV6=any`, in the build and at start.
 
@@ -69,9 +70,14 @@ Reads the configuration out of the shipped image and builds the cases that must 
 - **F12** `tests/image-contract.sh` › service_ports — 9953 is exposed for UDP and for TCP.
 - **F18** `tests/image-contract.sh` › holds_the_init, holds_named_checkconf, holds_the_runtime_directory, records_the_build_values, init_entrypoint — the image starts through the init, carries the check and the directory the configuration is written to at start, and the values of the build.
 
+## Compose contract (`tests/compose-contract.sh`)
+
+- **F22** `tests/compose-contract.sh` › docker-compose_ports_bind_address, readme_example_ports_bind_address, selftest_fixed_address_detected — every port published in `docker-compose.yaml` and in the YAML examples of the README starts with `${BIND_ADDRESS:+${BIND_ADDRESS:-}:}`, and an entry without it or with a fixed default address is detected.
+- **F22** `tests/compose-contract.sh` › docker-compose_rendered_every_address, docker-compose_renders_without_warning, docker-compose_rendered_bind_address — `docker compose config` renders without a warning, and it renders every port of `docker-compose.yaml` without a host address when `BIND_ADDRESS` is unset or empty, which Docker publishes on every IPv4 and IPv6 address, and with exactly the address that `BIND_ADDRESS` names when it is set.
+
 ## Docs contract (`tests/docs-contract.sh`)
 
-- **F1** to **F21** `tests/docs-contract.sh` › unique_feature_numbers, every_feature_tested, no_dangling_references, no_skipped_tests — every feature of `FEATURES.md` carries an entry here, every number used here exists as a feature, no number is defined twice and no test is skipped.
+- **F1** to **F22** `tests/docs-contract.sh` › unique_feature_numbers, every_feature_tested, no_dangling_references, no_skipped_tests — every feature of `FEATURES.md` carries an entry here, every number used here exists as a feature, no number is defined twice and no test is skipped.
 - **F18** `tests/docs-contract.sh` › documented_<variable> — every variable the init reads is a build argument, is handed over by `generate-configuration.sh` and has an entry in README.md.
 
 ## Workflow contract

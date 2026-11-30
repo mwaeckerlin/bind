@@ -8,7 +8,7 @@
 #   configured -> every build argument with a value of its own, TRANSFER
 #                 pointing at the test-runner, which therefore may pull the
 #                 zones while every other address may not
-#   mounted    -> /etc/bind replaced by a read-only mount at run time; the zone
+#   mounted    -> /etc/bind replaced by a read-only volume at run time; the zone
 #                 built into that image must be gone
 #   runtime    -> built with a configuration of its own and started with
 #                 variables in the environment: those replace the values they
@@ -95,10 +95,26 @@ services:
         DEFAULT_IP: 10.99.0.9
         DEFAULT_SUBDOMAINS: www
         DOMAINS: replaced.example
+    depends_on:
+      mounted-config:
+        condition: service_completed_successfully
     volumes:
-      - ./config:/etc/bind:ro
+      - mounted-config:/etc/bind:ro
     networks:
       - dns
+
+  # fills the volume that `mounted` takes as /etc/bind: an empty volume takes
+  # the content its first container has at the mount point, here the files of
+  # tests/e2e/config copied into the image, so no host directory is mounted
+  mounted-config:
+    build:
+      context: config
+      dockerfile_inline: |
+        FROM mwaeckerlin/very-base
+        COPY . /etc/bind/
+    command: ["true"]
+    volumes:
+      - mounted-config:/etc/bind
 
   recursive:
     image: mwaeckerlin/bind-recursive
@@ -166,6 +182,9 @@ services:
       dns:
         ipv4_address: 10.253.53.10
     command: ["pytest", "-q", "--tb=short"]
+
+volumes:
+  mounted-config:
 
 networks:
   dns:

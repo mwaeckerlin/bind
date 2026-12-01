@@ -14,16 +14,24 @@
 #                 variables in the environment: those replace the values they
 #                 name, the build's other values stay in force
 #
-# The test-runner holds the fixed address the `configured` service allows the
-# transfer from, so the network carries a subnet of its own.
-# distinct project name: the stack must not collide with the stack of
-# docker-compose.yaml, which uses the same directory name
-name: bind-e2e
+# The test-runner holds the address E2E_TRANSFER the `configured` service allows
+# the transfer from, so the network carries a subnet of its own, E2E_SUBNET,
+# which tests/stack.sh takes from candidates that Docker accepts.
+# tests/run-e2e.sh and test.sh name the compose project (bind-e2e plus the hash
+# of the path of the checkout, so the stack collides neither with the stack of
+# docker-compose.yaml nor with the stack of another checkout) and the owner
+# label; the machine queue attributes the containers to the run that started
+# them, and the runners remove only a stack whose containers carry their owner
+x-labels: &labels
+  claude.machine-run: ${PACTA_LOCK_HOLDER_MACHINE:-}
+  bind.e2e-owner: ${E2E_OWNER:?run the stack through tests/run-e2e.sh}
 
 services:
 
   production:
-    image: mwaeckerlin/bind
+    labels: *labels
+    # the image under test: this build gives it the tag of the checkout alone
+    image: mwaeckerlin/bind:e2e-${E2E_OWNER:?run the stack through tests/run-e2e.sh}
     build:
       context: ../..
       args:
@@ -47,7 +55,8 @@ services:
       - dns
 
   defaults:
-    image: mwaeckerlin/bind-defaults
+    labels: *labels
+    image: mwaeckerlin/bind-defaults:e2e-${E2E_OWNER}
     build:
       context: ../..
       args:
@@ -60,7 +69,8 @@ services:
       - dns
 
   configured:
-    image: mwaeckerlin/bind-configured
+    labels: *labels
+    image: mwaeckerlin/bind-configured:e2e-${E2E_OWNER}
     build:
       context: ../..
       args:
@@ -71,7 +81,7 @@ services:
         EXPIRE: "86400"
         NEGATIVE_CACHE_TTL: "300"
         SEVERITY: info
-        TRANSFER: 10.253.53.10
+        TRANSFER: ${E2E_TRANSFER:?run the stack through tests/run-e2e.sh}
         MAILSERVER: mail.example.com
         DEFAULT_IP: 10.253.53.1
         DEFAULT_SUBDOMAINS: www mail
@@ -86,7 +96,8 @@ services:
       - dns
 
   mounted:
-    image: mwaeckerlin/bind-mounted
+    labels: *labels
+    image: mwaeckerlin/bind-mounted:e2e-${E2E_OWNER}
     build:
       context: ../..
       # this zone is built into the image and the mounted volume replaces it,
@@ -107,17 +118,21 @@ services:
   # the content its first container has at the mount point, here the files of
   # tests/e2e/config copied into the image, so no host directory is mounted
   mounted-config:
+    labels: *labels
+    image: bind-e2e-mounted-config:${E2E_OWNER}
     build:
       context: config
       dockerfile_inline: |
         FROM mwaeckerlin/very-base
         COPY . /etc/bind/
+        USER somebody
     command: ["true"]
     volumes:
       - mounted-config:/etc/bind
 
   recursive:
-    image: mwaeckerlin/bind-recursive
+    labels: *labels
+    image: mwaeckerlin/bind-recursive:e2e-${E2E_OWNER}
     build:
       context: ../..
       # the two switches a server only gets on purpose: it looks foreign names
@@ -133,7 +148,8 @@ services:
       - dns
 
   runtime:
-    image: mwaeckerlin/bind-runtime
+    labels: *labels
+    image: mwaeckerlin/bind-runtime:e2e-${E2E_OWNER}
     build:
       context: ../..
       args:
@@ -152,6 +168,8 @@ services:
       - dns
 
   test-runner:
+    labels: *labels
+    image: bind-e2e-test-runner:${E2E_OWNER}
     build:
       context: .
     depends_on:
@@ -180,14 +198,19 @@ services:
       DOMAINS: ${DOMAINS:-}
     networks:
       dns:
-        ipv4_address: 10.253.53.10
+        ipv4_address: ${E2E_TRANSFER:?run the stack through tests/run-e2e.sh}
     command: ["pytest", "-q", "--tb=short"]
 
 volumes:
   mounted-config:
+    labels: *labels
 
 networks:
+  # the network that a service without a networks entry (mounted-config) joins
+  default:
+    labels: *labels
   dns:
+    labels: *labels
     ipam:
       config:
-        - subnet: 10.253.53.0/24
+        - subnet: ${E2E_SUBNET:?run the stack through tests/run-e2e.sh}

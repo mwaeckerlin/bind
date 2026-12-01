@@ -6,3 +6,4 @@ docker-compose.sh
 LICENSE
 README.md
 *~
+build/

@@ -25,8 +25,13 @@ export TTL SERIAL REFRESH RETRY EXPIRE NEGATIVE_CACHE_TTL SEVERITY TRANSFER \
     MAILSERVER NAMESERVER HOSTMASTER IPV6 DEFAULT_IP DEFAULT_SUBDOMAINS \
     DEFAULT_DOMAINS DOMAINS
 
+source tests/stack.sh
+stack_use bind-e2e "$COMPOSE"
+stack_down || exit 1
+trap stack_exit EXIT
+
 echo "==> Building the test runner..."
-docker compose -f "$COMPOSE" build --quiet test-runner
+stack_network test-runner
 
 echo "==> Asking ${SERVER} on port ${PORT}..."
 docker compose -f "$COMPOSE" run --rm --no-deps \

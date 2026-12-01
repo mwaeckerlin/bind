@@ -17,13 +17,13 @@ export TTL SERIAL REFRESH RETRY EXPIRE NEGATIVE_CACHE_TTL SEVERITY TRANSFER \
     MAILSERVER NAMESERVER HOSTMASTER IPV6 DEFAULT_IP DEFAULT_SUBDOMAINS \
     DEFAULT_DOMAINS DOMAINS
 
-cleanup() {
-    docker compose -f "$COMPOSE" down -v --remove-orphans 2>/dev/null || true
-}
-trap cleanup EXIT
+source tests/stack.sh
+stack_use bind-e2e "$COMPOSE"
+stack_down || exit 1
+trap stack_exit EXIT
 
 echo "==> Building test stack..."
-docker compose -f "$COMPOSE" build --quiet
+stack_network
 
 echo "==> Starting services..."
 docker compose -f "$COMPOSE" up -d --remove-orphans production defaults configured mounted recursive runtime

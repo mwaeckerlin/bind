@@ -1,8 +1,8 @@
 """A secondary server pulls the zones, and only the address that TRANSFER names
 is allowed to.
 
-The `configured` service names this test runner in TRANSFER (it holds the fixed
-address 10.253.53.10 in the stack), so the transfer here is the one a secondary
+The `configured` service names this test runner in TRANSFER (it holds the address
+E2E_TRANSFER in the stack), so the transfer here is the one a secondary
 would do. test_hardening.py measures the other side: without TRANSFER the same
 request is refused.
 """

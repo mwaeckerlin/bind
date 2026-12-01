@@ -116,6 +116,8 @@ domain6.com=123.45.67.89
 
 After setting `DOMAINS` as above, build with the shared defaults:
 
+This command reads `DOMAINS` from the current shell. A definition in `domains.sh` is sourced separately during the build.
+
 ```sh
 docker build --rm --force-rm --build-arg DEFAULT_IP='12.34.56.78' --build-arg DEFAULT_SUBDOMAINS='www mail' --build-arg DEFAULT_DOMAINS='domain1.com domain2.com domain3.com domain4.com' --build-arg "DOMAINS=${DOMAINS}" --tag my-bind .
 ```

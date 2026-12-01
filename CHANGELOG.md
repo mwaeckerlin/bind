@@ -1,3 +1,13 @@
+- 2026-12-01 **1.0.5**
+    - Private-image cleanup records attempted tags before building, preserves unchanged pre-existing images and removes containers by run label and full ID. Lookup or removal failures make a successful check fail.
+    - Private-image checks preserve INT status `130` and TERM status `143` through cleanup. Cleanup keeps its lock and finishes despite repeated signals; contract cases exercise TERM during builds, checks and removal.
+    - The configuration contract uses the same image cleanup after normal exit and interruption, including failed builds. It records generator and fixture references before building, retains references with unchanged pre-existing image IDs and removes new or changed references, fixture first.
+    - Test cleanup also verifies ownership of idle volumes and networks. Resources without matching ownership are retained and make the test run fail.
+    - Publication diagrams show the run-specific architecture tags and explain that these staging tags remain in the registry. Runtime tags keep their existing names.
+    - Test runners use private image tags and ownership-checked stacks, preserve foreign resources and report cleanup failures. DNS fixtures run without root, subnet retries keep transfer addresses consistent, and network probes and generator images are cleaned up by their owner.
+    - Interpreter absence is accepted only on Docker exit `127`; failed probes no longer pass the headless contract.
+    - The individual-record build example identifies the shell variable passed as a build argument.
+
 - 2026-12-01 **1.0.4**
     - Documentation explains configuration precedence and individual records, corrects the scope of zone transfers, and states that authoritative answers can also be used for reflection
 

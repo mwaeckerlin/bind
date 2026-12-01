@@ -1,4 +1,5 @@
-# Changelog
+- 2026-12-01 **1.0.4**
+    - Documentation explains configuration precedence and individual records, corrects the scope of zone transfers, and states that authoritative answers can also be used for reflection
 
 - 2026-11-30 **1.0.3**
     - `BIND_ADDRESS` limits the DNS port that the compose file of this repository and the examples of the README publish to one address of the host, `127.0.0.1` for the local machine alone; without it the port stays on every address, IPv4 and IPv6, as before

@@ -5,7 +5,7 @@
 | Subject | Image `mwaeckerlin/bind`, its configuration and its build |
 | Reader | Administrator, developer |
 | Basis | Source, [FEATURES.md](FEATURES.md) and [TESTS.md](TESTS.md) of this repository |
-| Date | 2026-10-30 |
+| Date | 2026-12-01 |
 
 ## 1. Introduction and Goals
 
@@ -21,7 +21,7 @@ Every domain of `DOMAINS` and `DEFAULT_DOMAINS` gets a zone with `SOA`, `NS`, `A
 | --- | --- | --- |
 | 1 | Security | No open resolver, no open transfer, no secret in an image layer, no value that adds a directive |
 | 2 | Correctness | A configuration that `named-checkconf` refuses never starts |
-| 3 | Small surface | Only the server, the check, the init and their libraries are in the image |
+| 3 | Minimal runtime | Only the server, the check, the init and their libraries are in the image |
 
 ### 1.3 Stakeholders
 
@@ -34,11 +34,9 @@ Every domain of `DOMAINS` and `DEFAULT_DOMAINS` gets a zone with `SOA`, `NS`, `A
 
 ## 2. Architecture Constraints
 
-The constraints come from the image family and from the server software.
-
 ### 2.1 Technical constraints
 
-The [DNS server software](#dns-server-software) is the package `bind` of the [package distribution](#package-distribution), installed in a [build stage](#build-stage) on `mwaeckerlin/very-base`. The delivered image starts from the [runtime base](#runtime-base) and has no shell, so the configuration at start is written by a compiled program, `init.cpp`. The server runs as the unprivileged user of the [runtime base](#runtime-base) and therefore listens on port 9953.
+The [DNS server software](#dns-server-software) is the package `bind` of the [package distribution](#package-distribution), installed in a [build stage](#build-stage) on `mwaeckerlin/very-base`. The delivered image starts from the [runtime base](#runtime-base) and has no shell, so the configuration at start is written by a compiled program, `init.cpp`. The server runs as the unprivileged user of the [runtime base](#runtime-base) and listens on port 9953.
 
 ### 2.2 Organisational constraints
 
@@ -92,13 +90,11 @@ image --> bind : docker pull
 ## 4. Solution Strategy
 
 - The build writes the configuration with `generate-configuration.sh` from `domains.sh` and the build arguments, and `named-checkconf -z` checks it before the image is written.
-- At start the static program `init` reads the same variables from the environment. When one is set, it writes the configuration into `/run/bind`, checks it and starts `named` on it; otherwise `named` runs on `/etc/bind`.
+- At start the static program `init` reads the same variables from the environment. When one is non-empty, it writes the configuration into `/run/bind`, checks it and starts `named` on it; otherwise `named` runs on `/etc/bind`.
 - Every security default is written explicitly into `named.conf`: no recursion, no transfer, no version, no control channel.
 - Only `named`, `named-checkconf`, `init` and their libraries are copied into the [runtime base](#runtime-base).
 
 ## 5. Building Block View
-
-The building blocks are the stages of the Dockerfile and what they leave in the delivered image.
 
 ### 5.1 Whitebox of the image
 
@@ -143,13 +139,11 @@ rinit --> rnamed : execv
 
 ## 6. Runtime View
 
-The runs below are the ones the e2e tests walk.
-
 ### 6.1 Start
 
 1. `init` reads the variables of F18 from the environment and refuses a value that is not what its variable accepts, with a message that names the variable.
 2. Without any variable it starts `named` on `/etc/bind/named.conf`, the configuration of the build or of the mounted volume.
-3. With a variable it merges the environment over the values of the build, writes `/run/bind`, runs `named-checkconf -z` and starts `named` on that configuration.
+3. With at least one non-empty configuration variable, it merges those non-empty values over the stored build values, writes `/run/bind`, runs `named-checkconf -z` and starts `named` on that configuration.
 
 ### 6.2 Query
 
@@ -208,15 +202,13 @@ arm64 --> img : latest-arm64
 
 ## 8. Cross-cutting Concepts
 
-The concepts below apply to every building block.
-
 ### 8.1 Security
 
 Every domain name is checked for letters, digits, dot and hyphen before it becomes a file name, and every other value against what its directive accepts, in the build and at start (F9, F18). Recursion and the rate limit are switched on only by their variables (F15, F16). The image runs unprivileged and carries no shell.
 
 ### 8.2 Configuration
 
-A variable in the environment wins over the build argument, a build argument over `domains.sh`. A mounted `/etc/bind` counts only while no variable is set at start. The serial is the moment the configuration is written unless `SERIAL` names one.
+The build sources `domains.sh` after receiving the build arguments. An unconditional assignment in that file overrides the argument; a conditional assignment can preserve it. At startup, each non-empty environment value overrides its stored build value; an empty or omitted value retains it. A mounted `/etc/bind` applies when every configuration variable is empty or absent. The serial is the moment the configuration is written unless `SERIAL` names one.
 
 ### 8.3 Tests
 
@@ -224,11 +216,9 @@ A variable in the environment wins over the build argument, a build argument ove
 
 ## 9. Architecture Decisions
 
-The decisions below shape the Dockerfile and the init.
-
 ### 9.1 Port 9953
 
-The server runs unprivileged, which excludes port 53 inside the container, and a port mapping publishes it on 53 where a host needs it.
+The server uses unprivileged port 9953 inside the container. An operator can publish it on host port 53 through the deployment's port mapping.
 
 ### 9.2 Build-time and start-time configuration
 
@@ -236,15 +226,13 @@ A built configuration makes the image the complete description of the zones; the
 
 ### 9.3 No shared key for transfers
 
-A key for `TSIG` would lie in an image layer, so a transfer is permitted by address only (F7, 11.2).
+The generated configuration permits transfers by address only (F7, 11.2), and the image exposes no runtime `TSIG` variable. An operator can provision keys and TSIG directives through a mounted `/etc/bind`; all startup configuration variables must be empty or absent for that configuration to apply.
 
 ### 9.4 Compiled init
 
 The configuration at start needs a program, and a shell would break the [headless](#headless) image; `init.cpp` is compiled statically in its own [build stage](#build-stage).
 
 ## 10. Quality Requirements
-
-The scenarios below are measured by the tests named.
 
 ### 10.1 Quality scenarios
 
@@ -273,8 +261,6 @@ The permission of `TRANSFER` is an address; on a network that is not under contr
 
 ## 12. Glossary
 
-The terms of this document and the providers of its external dependencies.
-
 ### 12.1 Terms
 
 | Term | Meaning |
@@ -284,8 +270,6 @@ The terms of this document and the providers of its external dependencies.
 | <a id="runtime-base"></a>Runtime base | `mwaeckerlin/scratch`, the empty image with the users of the family that every delivered image of the family starts from |
 
 ### 12.2 Logical designations
-
-The external dependencies stand under their function in this document; the table names who provides them.
 
 | Logical designation | Description | Company in the UK | Company in Switzerland |
 | --- | --- | --- | --- |

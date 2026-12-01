@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/bind",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Authoritative bind DNS server, configured at build time or at start",
   "private": true,
   "scripts": {

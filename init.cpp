@@ -19,6 +19,7 @@ passes named-checkconf before named starts. Further arguments go to named.
 
 */
 
+#include <arpa/inet.h>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -42,12 +43,14 @@ constexpr const char *BUILT_DIR    = "/etc/bind";
 constexpr const char *RUNTIME_DIR  = "/run/bind";
 constexpr const char *DEFAULTS_DIR = "/usr/share/bind/defaults";
 constexpr const char *PORT         = "9953";
+constexpr const char *PROXY_PORT   = "19953";
+constexpr const char *PROXY_TRUSTED_DEFAULT = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 
 const std::vector<std::string> VARIABLES = {
     "TTL", "SERIAL", "REFRESH", "RETRY", "EXPIRE", "NEGATIVE_CACHE_TTL",
     "SEVERITY", "TRANSFER", "RECURSION", "RATE_LIMIT", "MAILSERVER",
     "NAMESERVER", "HOSTMASTER", "IPV6", "DEFAULT_IP", "DEFAULT_SUBDOMAINS",
-    "DEFAULT_DOMAINS", "DOMAINS"};
+    "DEFAULT_DOMAINS", "DOMAINS", "PROXY_PROTOCOL", "PROXY_TRUSTED_NETWORKS"};
 
 using Config = std::map<std::string, std::string>;
 
@@ -237,11 +240,57 @@ valid_domain(const std::string &v) {
   return all_of(v, LETTERS + DIGITS + ".-") && v.front() != '.' && v.find("..") == std::string::npos;
 }
 
+bool
+valid_switch(const std::string &v) {
+  return v == "yes" || v == "no";
+}
+
+// an IPv4 or IPv6 address, optionally followed by /<prefix length>
+bool
+valid_network(const std::string &v) {
+  const std::string host = before(v, '/');
+  unsigned char address[sizeof(in6_addr)];
+  int bits = 0;
+  if (inet_pton(AF_INET, host.c_str(), address) == 1) bits = 32;
+  else if (inet_pton(AF_INET6, host.c_str(), address) == 1) bits = 128;
+  else return false;
+  if (!contains(v, '/')) return true;
+  const std::string prefix = after(v, '/');
+  return all_of(prefix, DIGITS) && prefix.size() <= 3 && std::stoi(prefix) <= bits;
+}
+
+// the comma-separated entries of PROXY_TRUSTED_NETWORKS, spaces around them removed;
+// an empty entry stays, so that it is refused
+std::vector<std::string>
+networks(const std::string &value) {
+  std::vector<std::string> result;
+  std::size_t start = 0;
+  while (true) {
+    const auto pos = value.find(',', start);
+    std::string entry = value.substr(start, pos == std::string::npos ? std::string::npos : pos - start);
+    const auto first = entry.find_first_not_of(" \t");
+    const auto last = entry.find_last_not_of(" \t");
+    result.push_back(first == std::string::npos ? std::string() : entry.substr(first, last - first + 1));
+    if (pos == std::string::npos) return result;
+    start = pos + 1;
+  }
+}
+
 void
 check(const Config &config, const std::string &name, bool (*valid)(const std::string &), const char *expected) {
   const std::string &value = config.at(name);
   if (!value.empty() && !valid(value))
     throw std::runtime_error("ERROR: invalid " + name + ": '" + value + "', expected " + expected);
+}
+
+void
+check_networks(const Config &config) {
+  const std::string &value = config.at("PROXY_TRUSTED_NETWORKS");
+  if (value.empty()) return;
+  for (const auto &entry : networks(value))
+    if (!valid_network(entry))
+      throw std::runtime_error("ERROR: invalid PROXY_TRUSTED_NETWORKS: '" + value + "', the entry '" + entry +
+                               "' is no IPv4 or IPv6 network, expected networks such as 10.0.0.0/8 separated by commas");
 }
 
 void
@@ -256,6 +305,8 @@ validate(const Config &config) {
   check(config, "DEFAULT_IP", valid_address, "an IPv4 address");
   for (const char *name : {"TRANSFER", "RECURSION", "IPV6"})
     check(config, name, valid_match_list, "addresses, networks or any and none, separated by semicolons");
+  check(config, "PROXY_PROTOCOL", valid_switch, "yes or no");
+  check_networks(config);
 }
 
 // ------------------------------------------------------------- generation ---
@@ -321,6 +372,17 @@ named_conf(const Config &config, const std::string &dir) {
       "    window 5;\n"
       "  };";
   const std::string ipv6 = without_semicolon(or_default(config.at("IPV6"), "none"));
+  std::string proxy;
+  if (config.at("PROXY_PROTOCOL") == "yes") {
+    std::string trusted;
+    for (const auto &network : networks(or_default(config.at("PROXY_TRUSTED_NETWORKS"), PROXY_TRUSTED_DEFAULT)))
+      trusted += network + "; ";
+    proxy = "  # a second port that requires a PROXY protocol version 2 header, accepted from these networks only\n"
+            "  listen-on port " + std::string(PROXY_PORT) + " proxy plain { any; };\n"
+            + (ipv6 == "none" ? std::string()
+                              : "  listen-on-v6 port " + std::string(PROXY_PORT) + " proxy plain { " + ipv6 + "; };\n")
+            + "  allow-proxy { " + trusted + "};\n";
+  }
   return
       "logging {\n"
       "  channel simplelog {\n"
@@ -344,6 +406,7 @@ named_conf(const Config &config, const std::string &dir) {
       "  listen-on port " + std::string(PORT) + " { any; };\n"
       + (ipv6 == "none" ? std::string("  listen-on-v6 { none; };\n")
                         : "  listen-on-v6 port " + std::string(PORT) + " { " + ipv6 + "; };\n")
+      + proxy
       + recursion + "\n"
       "  # zone transfers are only allowed per zone when TRANSFER is set\n"
       "  allow-transfer { none; };\n"

@@ -26,7 +26,7 @@ echo "==> Building test stack..."
 stack_network
 
 echo "==> Starting services..."
-docker compose -f "$COMPOSE" up -d --remove-orphans production defaults configured mounted recursive runtime
+docker compose -f "$COMPOSE" up -d --remove-orphans production defaults configured mounted recursive runtime proxy proxy-untrusted
 
 echo "==> Running tests..."
 EXIT=0
@@ -49,6 +49,16 @@ if grep -q 'queries: info: client' <<< "$PRODUCTION_LOG"; then
 fi
 if ! grep -q 'queries: info: client' <<< "$CONFIGURED_LOG"; then
     echo "FAIL: SEVERITY=info does not reach the server"
+    EXIT=1
+fi
+
+echo "==> Checking the client address behind the PROXY header..."
+# test_proxy.py asked the proxy service on port 19953 with a PROXY protocol
+# version 2 header that names the client 203.0.113.7; the query log must name
+# that client, the address the test-runner sends from is the proxy's
+PROXY_LOG="$(docker compose -f "$COMPOSE" logs proxy 2>&1)"
+if ! grep -Eq 'queries: info: client @0x[0-9a-f]+ 203\.0\.113\.7#[0-9]+ \(proxy\.example\): query: proxy\.example IN A' <<< "$PROXY_LOG"; then
+    echo "FAIL: the query log does not name the client address of the PROXY header"
     EXIT=1
 fi
 

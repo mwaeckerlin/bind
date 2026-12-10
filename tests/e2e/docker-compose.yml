@@ -13,6 +13,11 @@
 #   runtime    -> built with a configuration of its own and started with
 #                 variables in the environment: those replace the values they
 #                 name, the build's other values stay in force
+#   proxy      -> PROXY_PROTOCOL=yes given at start, the default trusted
+#                 networks, which hold the test-runner, and level info, so the
+#                 client address of a PROXY header shows in the query log
+#   proxy-untrusted -> PROXY_PROTOCOL=yes from the build, trusting a network
+#                 that does not hold the test-runner
 #
 # The test-runner holds the address E2E_TRANSFER the `configured` service allows
 # the transfer from, so the network carries a subnet of its own, E2E_SUBNET,
@@ -167,6 +172,35 @@ services:
     networks:
       - dns
 
+  proxy:
+    labels: *labels
+    image: mwaeckerlin/bind-proxy:e2e-${E2E_OWNER}
+    build:
+      context: ../..
+      args:
+        SEVERITY: info
+        DEFAULT_IP: 10.6.0.1
+        DEFAULT_SUBDOMAINS: www
+        DOMAINS: proxy.example
+    environment:
+      PROXY_PROTOCOL: "yes"
+    networks:
+      - dns
+
+  proxy-untrusted:
+    labels: *labels
+    image: mwaeckerlin/bind-proxy-untrusted:e2e-${E2E_OWNER}
+    build:
+      context: ../..
+      args:
+        PROXY_PROTOCOL: "yes"
+        PROXY_TRUSTED_NETWORKS: 192.0.2.0/24
+        DEFAULT_IP: 10.7.0.1
+        DEFAULT_SUBDOMAINS: www
+        DOMAINS: untrusted.example
+    networks:
+      - dns
+
   test-runner:
     labels: *labels
     image: bind-e2e-test-runner:${E2E_OWNER}
@@ -179,6 +213,8 @@ services:
       - mounted
       - recursive
       - runtime
+      - proxy
+      - proxy-untrusted
     environment:
       TTL: ${TTL:-}
       SERIAL: ${SERIAL:-}

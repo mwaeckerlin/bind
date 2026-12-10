@@ -56,6 +56,14 @@ _holds() { # <content> <pattern> <name> <reason>
     fi
 }
 
+_lacks() { # <content> <pattern> <name> <reason>
+    if echo "$1" | grep -Eq -- "$2"; then
+        _fail "${IMAGE}_$3" "$4"
+    else
+        _pass "${IMAGE}_$3"
+    fi
+}
+
 _build() { # <domains> — prints the build output, returns the build status
     docker build --progress plain --file Dockerfile --target named \
         --build-arg DEFAULT_IP=10.0.0.1 \
@@ -115,6 +123,8 @@ else
 
     _holds "${CONFIG}" '^[[:space:]]*listen-on-v6 \{ none; \};$' ipv6_default \
         "without IPV6 the server would listen on IPv6"
+    _lacks "${CONFIG}" 'port 19953|proxy' proxy_off_by_default \
+        "without PROXY_PROTOCOL the server would accept PROXY headers"
 
     LOCAL=$(_file etc/bind/named.conf.local)
     _holds "${LOCAL}" '^zone "[^"]+" \{$' zones_configured \
@@ -144,15 +154,24 @@ if ! docker build --progress quiet --file Dockerfile --target named \
         --build-arg DEFAULT_IP=10.0.0.1 --build-arg DOMAINS=good.example \
         --build-arg IPV6=any --build-arg HOSTMASTER=hostmaster.example.com \
         --build-arg NAMESERVER=ns1.example.com \
+        --build-arg PROXY_PROTOCOL=yes --build-arg PROXY_TRUSTED_NETWORKS=192.0.2.1,2001:db8::/32 \
         --tag "${BUILDER}" . > /dev/null 2>&1; then
     _fail "builds_the_generator" "the build stage does not build"
 else
-    # the three build arguments reach the configuration the build moved to /root;
-    # the files are read from a container that never runs, because the build
-    # stage starts as root
+    # the build arguments reach the configuration the build moved to /root, and
+    # named-checkconf of the build accepted it; the files are read from a
+    # container that never runs, because the build stage starts as root
     BUILT=$(_stage_files /root/etc/bind/named.conf /root/etc/bind/good.example)
     _holds "${BUILT}" '^[[:space:]]*listen-on-v6 port 9953 \{ any; \};$' \
         ipv6_from_build_argument "IPV6 did not reach the configuration"
+    _holds "${BUILT}" '^[[:space:]]*listen-on port 19953 proxy plain \{ any; \};$' \
+        proxy_from_build_argument "PROXY_PROTOCOL did not open port 19953 with the PROXY protocol"
+    _holds "${BUILT}" '^[[:space:]]*listen-on-v6 port 19953 proxy plain \{ any; \};$' \
+        proxy_ipv6_from_build_argument "with IPV6 port 19953 does not listen on IPv6"
+    _holds "${BUILT}" '^[[:space:]]*listen-on port 9953 \{ any; \};$' \
+        proxy_keeps_the_service_port "PROXY_PROTOCOL changed port 9953"
+    _holds "${BUILT}" '^[[:space:]]*allow-proxy \{ 192\.0\.2\.1; 2001:db8::/32; \};$' \
+        trusted_networks_from_build_argument "PROXY_TRUSTED_NETWORKS did not reach allow-proxy"
     _holds "${BUILT}" '^@[[:space:]]+IN[[:space:]]+SOA[[:space:]]+good\.example\. hostmaster\.example\.com\. \($' \
         hostmaster_from_build_argument "HOSTMASTER did not reach the zone"
     _holds "${BUILT}" '^@[[:space:]]+IN[[:space:]]+NS[[:space:]]+ns1\.example\.com\.$' \
@@ -245,6 +264,27 @@ _holds "${OVERRIDDEN_ZONE}" '^@[[:space:]]+IN[[:space:]]+SOA[[:space:]]+env\.exa
 _holds "${OVERRIDDEN_ZONE}" '^@[[:space:]]+IN[[:space:]]+NS[[:space:]]+ns1\.example\.com\.$' \
     nameserver_from_environment "NAMESERVER at start did not reach the zone"
 
+_lacks "${DEFAULTS_CONF}" 'port 19953|proxy' environment_proxy_off_by_default \
+    "without PROXY_PROTOCOL the configuration written at start accepts PROXY headers"
+NO_PROXY_CONF=$(_started named.conf -e DOMAINS=env.example -e DEFAULT_IP=10.3.0.1 -e PROXY_PROTOCOL=no)
+_holds "${NO_PROXY_CONF}" '^[[:space:]]*listen-on port 9953 \{ any; \};$' \
+    proxy_no_keeps_the_service_port "PROXY_PROTOCOL=no at start wrote no configuration that listens on port 9953"
+_lacks "${NO_PROXY_CONF}" 'port 19953|proxy' proxy_no_from_environment \
+    "PROXY_PROTOCOL=no at start opens port 19953"
+PROXY_CONF=$(_started named.conf -e DOMAINS=env.example -e DEFAULT_IP=10.3.0.1 -e PROXY_PROTOCOL=yes)
+_holds "${PROXY_CONF}" '^[[:space:]]*listen-on port 19953 proxy plain \{ any; \};$' \
+    proxy_from_environment "PROXY_PROTOCOL=yes at start did not open port 19953 with the PROXY protocol"
+_holds "${PROXY_CONF}" '^[[:space:]]*listen-on port 9953 \{ any; \};$' \
+    environment_proxy_keeps_the_service_port "PROXY_PROTOCOL=yes at start changed port 9953"
+_holds "${PROXY_CONF}" '^[[:space:]]*allow-proxy \{ 10\.0\.0\.0/8; 172\.16\.0\.0/12; 192\.168\.0\.0/16; \};$' \
+    trusted_networks_default "without PROXY_TRUSTED_NETWORKS the private networks are not the trusted ones"
+_lacks "${PROXY_CONF}" 'listen-on-v6 port 19953' proxy_ipv6_default \
+    "without IPV6 port 19953 listens on IPv6"
+_holds "$(_started named.conf -e DOMAINS=env.example -e DEFAULT_IP=10.3.0.1 -e PROXY_PROTOCOL=yes \
+        -e 'PROXY_TRUSTED_NETWORKS=192.0.2.0/24, 198.51.100.7')" \
+    '^[[:space:]]*allow-proxy \{ 192\.0\.2\.0/24; 198\.51\.100\.7; \};$' \
+    trusted_networks_from_environment "PROXY_TRUSTED_NETWORKS at start did not reach allow-proxy"
+
 _refused_at_start ttl_with_a_directive  TTL        '1; };'
 _refused_at_start severity_unknown      SEVERITY   'loud'
 _refused_at_start recursion_with_brace  RECURSION  'any; }; allow-transfer { any'
@@ -252,6 +292,14 @@ _refused_at_start ipv6_with_a_line      IPV6       $'any;\n};'
 _refused_at_start hostmaster_with_space HOSTMASTER 'host master.example.com'
 _refused_at_start nameserver_with_quote NAMESERVER 'ns1".example.com'
 _refused_at_start domain_name_path      DOMAINS    '../../etc/passwd' 'invalid domain name'
+_refused_at_start proxy_protocol_unknown PROXY_PROTOCOL 'true'
+_refused_at_start trusted_networks_with_brace PROXY_TRUSTED_NETWORKS '10.0.0.0/8; }; allow-transfer { any'
+_refused_at_start trusted_networks_prefix_too_long PROXY_TRUSTED_NETWORKS '10.0.0.0/33'
+_refused_at_start trusted_networks_no_address PROXY_TRUSTED_NETWORKS '10.0.0.256/8'
+_refused_at_start trusted_networks_a_name PROXY_TRUSTED_NETWORKS 'proxy.example'
+_refused_at_start trusted_networks_empty_entry PROXY_TRUSTED_NETWORKS '10.0.0.0/8,,192.168.0.0/16'
+_refused_at_start trusted_networks_empty_prefix PROXY_TRUSTED_NETWORKS '10.0.0.0/'
+_refused_at_start trusted_networks_ipv6_prefix_too_long PROXY_TRUSTED_NETWORKS '2001:db8::/129'
 
 echo "==> Config contract: an invalid domain name stops the build"
 

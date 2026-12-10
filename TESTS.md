@@ -4,7 +4,7 @@ Register of all tests, grouped by kind and sorted by the [FEATURES.md](FEATURES.
 
 The configuration under test is never written down twice: `tests/run-e2e.sh` reads the build arguments out of `docker-compose.yaml` and hands them to the stack, so the `production` service serves exactly the domains the tests ask for.
 
-The e2e stack (`tests/e2e/`) holds one server per usage: `production` with the configuration of this repository, `defaults` with nothing but the domains and one address, `configured` with every build argument set to a value of its own, `mounted` with an `/etc/bind` that was never built into the image, `recursive` that resolves foreign names under a rate limit, and `runtime`, built with a configuration of its own and started with variables in the environment.
+The e2e stack (`tests/e2e/`) holds one server per usage: `production` with the configuration of this repository, `defaults` with nothing but the domains and one address, `configured` with every build argument set to a value of its own, `mounted` with an `/etc/bind` that was never built into the image, `recursive` that resolves foreign names under a rate limit, `runtime`, built with a configuration of its own and started with variables in the environment, `proxy`, started with `PROXY_PROTOCOL=yes` and the default trusted networks, and `proxy-untrusted`, built with `PROXY_PROTOCOL=yes` and a trusted network that does not hold the test-runner.
 
 ## E2E DNS
 
@@ -45,6 +45,12 @@ pytest asks the servers of the real compose stack over the network.
 - **F19** `tests/e2e/test_runtime.py` › test_the_name_server_given_at_start — `NAMESERVER` in the environment reaches every zone.
 - **F20** `tests/e2e/test_records.py` › test_domain_start_of_authority — without `HOSTMASTER` the mailbox is `root.<domain>`.
 - **F20** `tests/e2e/test_runtime.py` › test_the_hostmaster_given_at_start — `HOSTMASTER` in the environment reaches every `SOA` record.
+- **F23** `tests/e2e/test_proxy.py` › test_a_version_2_header_over_tcp_is_answered, test_a_version_2_header_over_udp_is_answered — on port 19953 of `proxy` a query behind a PROXY protocol version 2 header naming the client 203.0.113.7, sent from the test-runner inside the default trusted networks, is answered over TCP and over UDP.
+- **F23** `tests/e2e/test_proxy.py` › test_a_version_1_header_is_rejected, test_a_query_without_a_header_is_rejected — a version 1 header over TCP, and a query without header over TCP and UDP, get no answer on port 19953, while the connection itself is accepted.
+- **F23** `tests/e2e/test_proxy.py` › test_a_version_2_header_from_an_untrusted_source_is_rejected — `proxy-untrusted`, built with `PROXY_TRUSTED_NETWORKS=192.0.2.0/24`, gives a valid version 2 header from the test-runner no answer over TCP or UDP.
+- **F23** `tests/e2e/test_proxy.py` › test_port_9953_answers_without_a_header_beside_the_proxy_port — while port 19953 answers behind a header, port 9953 of the same server answers without one over UDP and TCP.
+- **F23** `tests/e2e/test_proxy.py` › test_without_the_switch_port_19953_is_closed — `defaults` refuses a connection to port 19953, while `proxy` accepts one on the same port.
+- **F23** `tests/run-e2e.sh` › proxy client address — the query log of `proxy` names the client 203.0.113.7 of the version 2 header for the query of `proxy.example`.
 
 ## Config contract (`tests/config-contract.sh`)
 
@@ -61,6 +67,10 @@ Reads the configuration out of the shipped image and builds the cases that must 
 - **F19** `tests/config-contract.sh` › nameserver_default, nameserver_from_build_argument, environment_nameserver_default, nameserver_from_environment — `NS @` without the variable, the name with it, in the build and at start.
 - **F20** `tests/config-contract.sh` › hostmaster_default, hostmaster_from_build_argument, environment_hostmaster_default, hostmaster_from_environment — `root.<domain>` without the variable, the mailbox with it, in the build and at start.
 - **F21** `tests/config-contract.sh` › ipv6_default, ipv6_from_build_argument, environment_ipv6_default, ipv6_from_environment — `listen-on-v6 { none; }` without the variable, `listen-on-v6 port 9953 { any; }` with `IPV6=any`, in the build and at start.
+- **F23** `tests/config-contract.sh` › proxy_off_by_default, environment_proxy_off_by_default, proxy_no_keeps_the_service_port, proxy_no_from_environment — without `PROXY_PROTOCOL`, and with `PROXY_PROTOCOL=no` at start, the configuration has no port 19953 and no `allow-proxy`.
+- **F23** `tests/config-contract.sh` › proxy_from_build_argument, proxy_ipv6_from_build_argument, proxy_keeps_the_service_port, trusted_networks_from_build_argument — the build arguments `PROXY_PROTOCOL=yes`, `PROXY_TRUSTED_NETWORKS=192.0.2.1,2001:db8::/32` and `IPV6=any` give `listen-on port 19953 proxy plain`, the same on IPv6, an unchanged `listen-on port 9953` and `allow-proxy { 192.0.2.1; 2001:db8::/32; }`, which `named-checkconf` of the build accepts.
+- **F23** `tests/config-contract.sh` › proxy_from_environment, environment_proxy_keeps_the_service_port, trusted_networks_default, proxy_ipv6_default, trusted_networks_from_environment — `PROXY_PROTOCOL=yes` at start opens port 19953 for IPv4 only, keeps port 9953, trusts the three private networks by default and the comma-separated list of `PROXY_TRUSTED_NETWORKS`, spaces after the comma included.
+- **F23** `tests/config-contract.sh` › refuses_at_start_proxy_protocol_unknown, refuses_at_start_trusted_networks_with_brace, refuses_at_start_trusted_networks_prefix_too_long, refuses_at_start_trusted_networks_no_address, refuses_at_start_trusted_networks_a_name, refuses_at_start_trusted_networks_empty_entry, refuses_at_start_trusted_networks_empty_prefix, refuses_at_start_trusted_networks_ipv6_prefix_too_long — a switch other than `yes` or `no`, a brace, a prefix length above 32, an octet above 255, a host name, an empty entry, an empty prefix length and an IPv6 prefix length above 128 stop the container with a message that names the variable.
 
 ## Image contract (`tests/image-contract.sh`)
 
@@ -68,6 +78,7 @@ Reads the configuration out of the shipped image and builds the cases that must 
 - **F8** `tests/image-contract.sh` › no_control_key — the generated `rndc.key` is not in the image.
 - **F11** `tests/image-contract.sh` › holds_the_server, holds_the_configuration — `named` and the generated `named.conf` are in the image.
 - **F12** `tests/image-contract.sh` › service_ports — 9953 is exposed for UDP and for TCP.
+- **F23** `tests/image-contract.sh` › service_ports — 19953 is exposed for UDP and for TCP beside 9953.
 - **F18** `tests/image-contract.sh` › holds_the_init, holds_named_checkconf, holds_the_runtime_directory, records_the_build_values, init_entrypoint — the image starts through the init, carries the check and the directory the configuration is written to at start, and the values of the build.
 
 ## Compose contract (`tests/compose-contract.sh`)
@@ -77,12 +88,12 @@ Reads the configuration out of the shipped image and builds the cases that must 
 
 ## Docs contract (`tests/docs-contract.sh`)
 
-- **F1** to **F22** `tests/docs-contract.sh` › unique_feature_numbers, every_feature_tested, no_dangling_references, no_skipped_tests — every feature of `FEATURES.md` carries an entry here, every number used here exists as a feature, no number is defined twice and no test is skipped.
+- **F1** to **F23** `tests/docs-contract.sh` › unique_feature_numbers, every_feature_tested, no_dangling_references, no_skipped_tests — every feature of `FEATURES.md` carries an entry here, every number used here exists as a feature, no number is defined twice and no test is skipped.
 - **F18** `tests/docs-contract.sh` › documented_<variable> — every variable the init reads is a build argument, is handed over by `generate-configuration.sh` and has an entry in README.md.
 
 ## Workflow contract
 
-- **F17** `tests/pipeline-contract.sh` › test_reads_built_image — no npm script named `test` or `test:*`, no pre or post script and no script they call with `npm run` builds an image, so the test step of the pipeline tests the image of its build step (regression: `npm run build` inside `test:image` built the image a second time and resolved its parent images again).
+- **F17** `tests/pipeline-contract.sh` › test_reads_built_image — no npm script named `test` or `test:*`, no pre or post script and no script they call with `npm run` builds an image, so the test step of the pipeline tests the image of its build step (regression: `npm run build` inside `test:image` built the image a second time and resolved its parent images again).
 - **F17** `tests/workflow-contract.sh` of `mwaeckerlin/scratch` — the reusable workflow selects exactly the images a repository publishes; this repository calls it from `.github/workflows/docker.yml`.
 
 ## Runner contracts

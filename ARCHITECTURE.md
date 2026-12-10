@@ -13,7 +13,7 @@ The image runs an authoritative DNS server for the zones its administrator lists
 
 ### 1.1 Requirements overview
 
-Every domain of `DOMAINS` and `DEFAULT_DOMAINS` gets a zone with `SOA`, `NS`, `A` and `MX` records, default subdomains, own records and free form lines (F1 to F7, F19 to F21). The configuration is generated in the build and can be replaced at start through the environment or a mounted `/etc/bind` (F11, F14, F18). The server answers for its own zones only, refuses transfers, hides its version and validates every value (F8, F9, F15, F16). The delivered image is [headless](#headless) and listens on port 9953 for UDP and TCP, which the compose file publishes on every address of the host unless `BIND_ADDRESS` names one (F10, F12, F13, F22), published for amd64 and arm64 (F17).
+Every domain of `DOMAINS` and `DEFAULT_DOMAINS` gets a zone with `SOA`, `NS`, `A` and `MX` records, default subdomains, own records and free form lines (F1 to F7, F19 to F21). The configuration is generated in the build and can be replaced at start through the environment or a mounted `/etc/bind` (F11, F14, F18). The server answers for its own zones only, refuses transfers, hides its version and validates every value (F8, F9, F15, F16). The delivered image is [headless](#headless) and listens on port 9953 for UDP and TCP, which the compose file publishes on every address of the host unless `BIND_ADDRESS` names one (F10, F12, F13, F22), published for amd64 and arm64 (F17). With `PROXY_PROTOCOL=yes` it also listens on port 19953 behind a [proxy](#proxy) that sends PROXY protocol version 2 (F23).
 
 ### 1.2 Quality goals
 
@@ -36,7 +36,7 @@ Every domain of `DOMAINS` and `DEFAULT_DOMAINS` gets a zone with `SOA`, `NS`, `A
 
 ### 2.1 Technical constraints
 
-The [DNS server software](#dns-server-software) is the package `bind` of the [package distribution](#package-distribution), installed in a [build stage](#build-stage) on `mwaeckerlin/very-base`. The delivered image starts from the [runtime base](#runtime-base) and has no shell, so the configuration at start is written by a compiled program, `init.cpp`. The server runs as the unprivileged user of the [runtime base](#runtime-base) and listens on port 9953.
+The [DNS server software](#dns-server-software) is the package `bind` of the [package distribution](#package-distribution), installed in a [build stage](#build-stage) on `mwaeckerlin/very-base`. The delivered image starts from the [runtime base](#runtime-base) and has no shell, so the configuration at start is written by a compiled program, `init.cpp`. The server runs as the unprivileged user of the [runtime base](#runtime-base) and listens on port 9953, and with `PROXY_PROTOCOL=yes` on port 19953 as well.
 
 ### 2.2 Organisational constraints
 
@@ -82,6 +82,7 @@ image --> bind : docker pull
 | --- | --- | --- | --- |
 | Port 9953 | DNS over UDP | in | F1 to F6, F12 |
 | Port 9953 | DNS over TCP, zone transfer | in | F7, F12 |
+| Port 19953 | PROXY protocol version 2 header, then DNS over UDP or TCP, from `PROXY_TRUSTED_NETWORKS` only | in | F23 |
 | Environment at start | variables of F18 | in | F18 |
 | Build arguments, `domains.sh` | shell variables | in | F11 |
 | Volume `/etc/bind` | `named.conf` and zone files | in | F14 |
@@ -153,6 +154,10 @@ A client sends a query to port 9953 over UDP. `named` answers from its zones; a 
 
 A secondary server at the address of `TRANSFER` requests `AXFR` over TCP and receives the whole zone; `named` notifies it when a zone changes. Every other address is refused.
 
+### 6.4 Query through a proxy
+
+A [proxy](#proxy) in `PROXY_TRUSTED_NETWORKS` connects to port 19953 and sends a PROXY protocol version 2 header with the address of the client, then the query. `named` answers to the proxy and logs the address of the header as the client. A query without header, a version 1 header and a header from another source get no answer.
+
 ## 7. Deployment View
 
 The image is built and published by the workflow of the family and runs as one container.
@@ -196,7 +201,7 @@ arm64 --> img : latest-run<run-id>-arm64
 
 | Element | Value |
 | --- | --- |
-| Port | 9953 UDP and TCP, published on every address of the host, or on the one address `BIND_ADDRESS` names |
+| Port | 9953 UDP and TCP, published on every address of the host, or on the one address `BIND_ADDRESS` names; with `PROXY_PROTOCOL=yes` also 19953 UDP and TCP, for the [proxy](#proxy) alone |
 | Volume | `/etc/bind`, optional, replaces the configuration of the build |
 | User | `somebody` of the [runtime base](#runtime-base) |
 | Network | the network the clients reach the container on |
@@ -206,7 +211,7 @@ arm64 --> img : latest-run<run-id>-arm64
 
 ### 8.1 Security
 
-Every domain name is checked for letters, digits, dot and hyphen before it becomes a file name, and every other value against what its directive accepts, in the build and at start (F9, F18). Recursion and the rate limit are switched on only by their variables (F15, F16). The image runs unprivileged and carries no shell.
+Every domain name is checked for letters, digits, dot and hyphen before it becomes a file name, and every other value against what its directive accepts, in the build and at start (F9, F18). Recursion, the rate limit and port 19953 are switched on only by their variables (F15, F16, F23); a PROXY header counts only from `PROXY_TRUSTED_NETWORKS`. The image runs unprivileged and carries no shell.
 
 ### 8.2 Configuration
 
@@ -214,7 +219,7 @@ The build sources `domains.sh` after receiving the build arguments. An unconditi
 
 ### 8.3 Tests
 
-`npm test` runs the docs contract, the compose contract, the image contract, the configuration contract and six servers of the e2e stack in `tests/e2e/`, which a pytest client asks record by record; `npm run test:server -- <server>` asks a deployed server the same questions. [TESTS.md](TESTS.md) lists every test with its feature.
+`npm test` runs the docs contract, the compose contract, the image contract, the configuration contract and eight servers of the e2e stack in `tests/e2e/`, which a pytest client asks record by record; `npm run test:server -- <server>` asks a deployed server the same questions. [TESTS.md](TESTS.md) lists every test with its feature.
 
 ## 9. Architecture Decisions
 
@@ -233,6 +238,10 @@ The generated configuration permits transfers by address only (F7, 11.2), and th
 ### 9.4 Compiled init
 
 The configuration at start needs a program, and a shell would break the [headless](#headless) image; `init.cpp` is compiled statically in its own [build stage](#build-stage).
+
+### 9.5 PROXY protocol on a port of its own
+
+A listener with the PROXY protocol answers no query without header, and containers in the same network ask the server directly. Port 9953 therefore stays without header, and the PROXY protocol gets port 19953, the existing port plus 10000, as in the other images of the family. BIND reads version 2 only.
 
 ## 10. Quality Requirements
 
@@ -278,4 +287,5 @@ The permission of `TRANSFER` is an address; on a network that is not under contr
 | <a id="source-hosting"></a>Source hosting and CI | Holds the git repository and runs the workflow on its runners for amd64 and arm64 | GitHub, Inc. | GitHub, Inc. |
 | <a id="container-registry"></a>Container registry | Serves the published images and the parent images a build pulls | Docker, Inc. | Docker, Inc. |
 | <a id="dns-server-software"></a>DNS server software | The program `named` and its check `named-checkconf` | Internet Systems Consortium, Inc. | Internet Systems Consortium, Inc. |
+| <a id="proxy"></a>Proxy | Forwards connections from outside to port 19953 with a PROXY protocol version 2 header, such as HAProxy with `send-proxy-v2` | HAProxy Technologies, LLC | HAProxy Technologies, LLC |
 | <a id="package-distribution"></a>Package distribution | Delivers the packages that `$PKG_INSTALL` installs in the build stages on `mwaeckerlin/very-base` | Alpine Linux project, no company | Alpine Linux project, no company |

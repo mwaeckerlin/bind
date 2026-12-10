@@ -123,7 +123,7 @@ for image in "${IMAGES[@]}"; do
     _holds_not "${image}" sbin/apk             no_package_manager
 
     _inspect "${image}" '{{.Config.User}}' somebody unprivileged_user
-    _inspect "${image}" '{{.Config.ExposedPorts}}' 'map[9953/tcp:{} 9953/udp:{}]' service_ports
+    _inspect "${image}" '{{.Config.ExposedPorts}}' 'map[19953/tcp:{} 19953/udp:{} 9953/tcp:{} 9953/udp:{}]' service_ports
 done
 container_errors
 

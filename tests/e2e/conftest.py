@@ -31,6 +31,8 @@ CONFIGURED = os.environ.get("CONFIGURED_SERVER", "configured")
 MOUNTED = os.environ.get("MOUNTED_SERVER", "mounted")
 RECURSIVE = os.environ.get("RECURSIVE_SERVER", "recursive")
 RUNTIME = os.environ.get("RUNTIME_SERVER", "runtime")
+PROXY = os.environ.get("PROXY_SERVER", "proxy")
+PROXY_UNTRUSTED = os.environ.get("PROXY_UNTRUSTED_SERVER", "proxy-untrusted")
 PORT = int(os.environ.get("BIND_PORT", "9953"))
 
 # the defaults of generate-configuration.sh, as documented in README.md; they
@@ -142,6 +144,8 @@ ZONES = {
     "mounted": (MOUNTED, lambda: "mounted.example"),
     "recursive": (RECURSIVE, lambda: "recursive.example"),
     "runtime": (RUNTIME, lambda: "runtime.example"),
+    "proxy": (PROXY, lambda: "proxy.example"),
+    "proxy-untrusted": (PROXY_UNTRUSTED, lambda: "untrusted.example"),
 }
 
 

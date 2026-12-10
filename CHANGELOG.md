@@ -1,3 +1,6 @@
+- 2026-12-11 **1.0.8**
+    - `PROXY_PROTOCOL=yes` opens port 19953 beside port 9953, over UDP and TCP, for a proxy such as HAProxy with `send-proxy-v2`: the server answers there only a query behind a PROXY protocol version 2 header from an address in `PROXY_TRUSTED_NETWORKS`, by default the private networks, and logs the client address of the header instead of the address of the proxy. Port 9953 stays as it was, and without the variable port 19953 stays closed. BIND reads version 2 only, and HAProxy's community edition carries DNS over TCP only; the README names both and how to narrow the trusted networks
+
 - 2026-12-01 **1.0.7**
     - `npm test` no longer builds the product image before its checks, which build their own private test image; the extra build resolved the parent images again and could build the whole image a second time in the pipeline
 

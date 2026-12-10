@@ -27,6 +27,8 @@ The serial number of the zones is the moment their configuration is written: the
 
 DNS service runs on port 9953, over UDP and over TCP. The unprivileged port lets the container run beside a `named` of the host; TCP is what a client falls back to when an answer does not fit into one datagram, and it is the transport of a zone transfer.
 
+With `PROXY_PROTOCOL=yes` the server also listens on port 19953, over UDP and TCP, for a proxy that passes the client address on; see [PROXY protocol](#proxy-protocol).
+
 The compose file of this repository and the examples below publish the port on every address of the host, IPv4 and IPv6, as long as `BIND_ADDRESS` is unset or empty. `BIND_ADDRESS` limits it to one address of the host: `127.0.0.1` answers the local machine alone, an IPv6 address stands in brackets, such as `[::1]`. `0.0.0.0` publishes on every IPv4 address and on no IPv6 address.
 
 ### Variables
@@ -49,6 +51,8 @@ The compose file of this repository and the examples below publish the port on e
 - `DEFAULT_SUBDOMAINS`: subdomains to add to each default domain (default "\*")
 - `DEFAULT_DOMAINS`: list of domains to be configured with `DEFAULT_SUBDOMAINS` and `DEFAULT_IP` (default "")
 - `DOMAINS`: domain-specific configuration, with one `domain=address;subdomains;record;record` entry per line. An empty address or subdomain field uses `DEFAULT_IP` or `DEFAULT_SUBDOMAINS`. Subdomains are separated by spaces; `mail=A:123.45.67.89` gives one subdomain its own address. Further semicolon-separated fields become zone records, with `\t` representing a tab. For example, `domain.com=12.34.56.78;www mail` creates the domain and its `www` and `mail` subdomains.
+- `PROXY_PROTOCOL`: `yes` opens port 19953 beside 9953, over UDP and TCP, where the server answers only a query that carries a PROXY protocol version 2 header from an address in `PROXY_TRUSTED_NETWORKS`; port 9953 stays as it is, without header (default "no"); read [PROXY protocol](#proxy-protocol) before you set it
+- `PROXY_TRUSTED_NETWORKS`: the addresses the proxy connects from, IPv4 or IPv6 addresses or networks such as `10.0.1.0/24`, separated by commas (default "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
 
 ### Examples
 
@@ -201,7 +205,7 @@ The generated configuration is hardened for an authoritative-only server:
 - **No zone transfers by default:** `allow-transfer { none; }` globally; a transfer is only allowed for the zones and the address given in `TRANSFER`. Trade-off: if you operate a secondary DNS server, you must set `TRANSFER`, otherwise it will not receive the zones.
 - **No version disclosure:** `version none` — queries for `version.bind` are refused.
 - **No control channel:** `controls { }` and the generated `rndc.key` is removed, so no secret key ends up in the image layers; the server is controlled through container signals only.
-- **Validated input:** domain names from `DOMAINS`/`DEFAULT_DOMAINS` are validated before they are rendered into file names and the bind configuration, at build time and at start. The values that end up in `named.conf` or in the fixed lines of a zone are checked as well: times and the serial are numbers, `SEVERITY` is a bind log level, `MAILSERVER`, `NAMESERVER` and `HOSTMASTER` are host names, `DEFAULT_IP` is an IPv4 address, and `TRANSFER`, `RECURSION` and `IPV6` are address lists without braces, quotes or line breaks, so no value can add a directive of its own. The free form records of `DOMAINS` are written into the zone as they stand, which is what they are for; `named-checkconf` checks the result before the server starts.
+- **Validated input:** domain names from `DOMAINS`/`DEFAULT_DOMAINS` are validated before they are rendered into file names and the bind configuration, at build time and at start. The values that end up in `named.conf` or in the fixed lines of a zone are checked as well: times and the serial are numbers, `SEVERITY` is a bind log level, `MAILSERVER`, `NAMESERVER` and `HOSTMASTER` are host names, `DEFAULT_IP` is an IPv4 address, and `TRANSFER`, `RECURSION` and `IPV6` are address lists without braces, quotes or line breaks, `PROXY_PROTOCOL` is `yes` or `no`, and every entry of `PROXY_TRUSTED_NETWORKS` is an IPv4 or IPv6 address with an optional prefix length, so no value can add a directive of its own. The free form records of `DOMAINS` are written into the zone as they stand, which is what they are for; `named-checkconf` checks the result before the server starts.
 - **Minimal non-root image:** the final image contains only `named` and its libraries (no shell, no interpreter, no package manager), built `FROM mwaeckerlin/scratch`, which runs as an unprivileged user.
 
 Since the image is built from the rolling latest Alpine bind package, rebuild and redeploy regularly to pick up bind security fixes.
@@ -232,6 +236,39 @@ A zone transfer (`AXFR`) copies a complete zone from a primary server to a secon
 
 The generated configuration authorises transfers by address. The image provides no built-in runtime setting for `TSIG` keys. An operator can supply TSIG configuration and keys through a mounted `/etc/bind`, provided all startup configuration variables are empty or absent so that the mounted configuration is used. Protect key files and use authenticated transfers or a protected channel when the network is outside your control.
 
+#### PROXY protocol
+
+A proxy in front of the server, such as HAProxy in a Docker Swarm, opens the connection to `named` itself, so `named` sees the address of the proxy instead of the client. The PROXY protocol puts the address of the client into a header in front of the query, and BIND uses the addresses of that header instead of the addresses of the connection, in its log as well ([ISC knowledge base](https://kb.isc.org/docs/proxyv2-support-in-bind-9)).
+
+With `PROXY_PROTOCOL=yes` the configuration gets `listen-on port 19953 proxy plain { any; }`, on the `IPV6` addresses as well when that variable is set, and `allow-proxy` with the entries of `PROXY_TRUSTED_NETWORKS`. Port 9953 stays unchanged for clients that connect directly, such as other containers. What it means for you:
+
+- **Version 2 only.** BIND reads the binary version 2 of the PROXY protocol and no version 1 (same source), so a version 1 header gets no answer. HAProxy sends version 2 with `send-proxy-v2` on its `server` line.
+- **DNS over TCP only through HAProxy.** The community edition of HAProxy proxies TCP and HTTP; HAProxy offers UDP load balancing as a module of HAProxy Enterprise only ([HAProxy](https://www.haproxy.com/solutions/udp-load-balancing)). Through such a proxy, clients reach the server over TCP only, while BIND itself accepts the header over UDP as well. A client that asks over UDP needs another path, such as port 9953 published directly.
+- **Trusted networks.** The header can name any client address, and BIND takes it from every source in `PROXY_TRUSTED_NETWORKS`. The default covers the private networks, which hold a Docker overlay network, so every container in such a network can claim any client address. Narrow the list to the subnet of the proxy and let nobody but the proxy reach port 19953. A query without header and a header from another source get no answer.
+- **Exposed in any case.** The image declares port 19953 whatever `PROXY_PROTOCOL` says, so `docker run -P` publishes it; without `PROXY_PROTOCOL=yes` nothing listens there.
+- **Defect reported for BIND 9.20.** ISC issue [#6381](https://gitlab.isc.org/isc-projects/bind9/-/work_items/6381) reports for BIND 9.20.26 and 9.20.27 that BIND takes the address of the header before it checks `allow-proxy`, so that address passes `blackhole` and view checks before the query is rejected. The configuration of this image uses neither; keeping port 19953 reachable for the proxy alone keeps untrusted senders away from that code.
+
+The variables in the environment of the service:
+
+```yaml
+services:
+  bind:
+    image: mwaeckerlin/bind
+    environment:
+      DEFAULT_IP: 12.34.56.78
+      DEFAULT_DOMAINS: domain1.com domain2.com
+      PROXY_PROTOCOL: "yes"
+      PROXY_TRUSTED_NETWORKS: 10.0.1.0/24
+```
+
+The matching HAProxy backend:
+
+```text
+backend dns
+  mode tcp
+  server bind bind:19953 send-proxy-v2
+```
+
 ## Development
 
 Everything runs through the scripts in `package.json`:
@@ -249,8 +286,8 @@ Each test group is also available separately:
 - `npm run test:docs` — every feature carries a test and no test is skipped
 - `npm run test:compose` — every port published in `docker-compose.yaml` and in the examples of this README lies on every address of the host unless `BIND_ADDRESS` names one
 - `npm run test:image` — the delivered image is headless, unprivileged, carries no key and starts through the init
-- `npm run test:config` — the shipped configuration is production-safe, `domains.sh` and the build arguments are read, the variables of the environment reach the configuration written at start, a value that would break out of its line stops the container, an invalid domain name stops the build
-- `npm run test:e2e` — six servers are built and asked: the configuration of this repository, the defaults, every variable with a value of its own, a configuration mounted at run time, one that resolves foreign names under a rate limit, and one configured in the environment at start
+- `npm run test:config` — the shipped configuration is production-safe, `domains.sh` and the build arguments are read, the variables of the environment reach the configuration written at start, a value that would break out of its line stops the container, an invalid domain name stops the build, and `PROXY_PROTOCOL` and `PROXY_TRUSTED_NETWORKS` reach the configuration or stop the container
+- `npm run test:e2e` — eight servers are built and asked: the configuration of this repository, the defaults, every variable with a value of its own, a configuration mounted at run time, one that resolves foreign names under a rate limit, one configured in the environment at start, and two with the PROXY protocol, one that trusts the test client and one that does not
 
 The same questions go to a deployed server, which is how a deployment is checked after the fact:
 

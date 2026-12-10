@@ -41,6 +41,13 @@
 # IPv6 addresses the server listens on, 'any' for all; default 'none' listens on IPv4 only
 #IPV6='none'
 
+# 'yes' also listens on port 19953, where only queries behind a PROXY protocol
+# version 2 header from PROXY_TRUSTED_NETWORKS are answered
+#PROXY_PROTOCOL='no'
+
+# Comma-separated addresses or networks the proxy connects from
+#PROXY_TRUSTED_NETWORKS='10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
+
 # Logging severity
 #SEVERITY='warning'
 

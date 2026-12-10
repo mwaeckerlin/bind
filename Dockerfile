@@ -45,6 +45,8 @@ ARG DOMAINS
 ARG IPV6
 ARG HOSTMASTER
 ARG NAMESERVER
+ARG PROXY_PROTOCOL
+ARG PROXY_TRUSTED_NETWORKS
 
 # build the configuration
 COPY . /build
@@ -60,6 +62,9 @@ RUN mv /usr/share/bind/defaults /root/usr/share/bind/.
 FROM mwaeckerlin/scratch
 EXPOSE 9953/udp
 EXPOSE 9953/tcp
+# with PROXY_PROTOCOL=yes only
+EXPOSE 19953/udp
+EXPOSE 19953/tcp
 ENV CONTAINERNAME="bind"
 ENTRYPOINT [ "/usr/bin/init" ]
 COPY --from=named /root /

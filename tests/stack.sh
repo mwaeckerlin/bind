@@ -16,7 +16,7 @@ E2E_OWNER="$(printf '%s' "${BIND_ROOT}" | sha256sum | cut -c1-8)"
 export E2E_OWNER
 # the images of tests/e2e/docker-compose.yml, one set per checkout
 STACK_IMAGES=()
-for _image in bind bind-defaults bind-configured bind-mounted bind-recursive bind-runtime; do
+for _image in bind bind-defaults bind-configured bind-mounted bind-recursive bind-runtime bind-proxy bind-proxy-untrusted; do
     STACK_IMAGES+=("mwaeckerlin/${_image}:e2e-${E2E_OWNER}")
 done
 unset _image
